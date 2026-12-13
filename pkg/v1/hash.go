@@ -124,13 +124,22 @@ func (h *Hash) parse(unquoted string) error {
 
 // SHA256 computes the Hash of the provided io.Reader's content.
 func SHA256(r io.Reader) (Hash, int64, error) {
-	hasher := crypto.SHA256.New()
+	return HashOf("sha256", r)
+}
+
+// HashOf computes the Hash of the provided io.Reader's content using the
+// named algorithm (any algorithm supported by Hasher, e.g. "sha512").
+func HashOf(algorithm string, r io.Reader) (Hash, int64, error) {
+	hasher, err := Hasher(algorithm)
+	if err != nil {
+		return Hash{}, 0, err
+	}
 	n, err := io.Copy(hasher, r)
 	if err != nil {
 		return Hash{}, 0, err
 	}
 	return Hash{
-		Algorithm: "sha256",
+		Algorithm: algorithm,
 		Hex:       hex.EncodeToString(hasher.Sum(make([]byte, 0, hasher.Size()))),
 	}, n, nil
 }
