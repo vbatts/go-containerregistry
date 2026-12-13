@@ -25,6 +25,7 @@ import (
 func NewCmdCopy(options *[]crane.Option) *cobra.Command {
 	allTags := false
 	noclobber := false
+	digestAlgorithm := ""
 	jobs := runtime.GOMAXPROCS(0)
 	cmd := &cobra.Command{
 		Use:     "copy SRC DST",
@@ -32,7 +33,7 @@ func NewCmdCopy(options *[]crane.Option) *cobra.Command {
 		Short:   "Efficiently copy a remote image from src to dst while retaining the digest value",
 		Args:    cobra.ExactArgs(2),
 		RunE: func(_ *cobra.Command, args []string) error {
-			opts := append(*options, crane.WithJobs(jobs), crane.WithNoClobber(noclobber))
+			opts := append(*options, crane.WithJobs(jobs), crane.WithNoClobber(noclobber), crane.WithDigestAlgorithm(digestAlgorithm))
 			src, dst := args[0], args[1]
 			if allTags {
 				return crane.CopyRepository(src, dst, opts...)
@@ -45,6 +46,7 @@ func NewCmdCopy(options *[]crane.Option) *cobra.Command {
 	cmd.Flags().BoolVarP(&allTags, "all-tags", "a", false, "(Optional) if true, copy all tags from SRC to DST")
 	cmd.Flags().BoolVarP(&noclobber, "no-clobber", "n", false, "(Optional) if true, avoid overwriting existing tags in DST")
 	cmd.Flags().IntVarP(&jobs, "jobs", "j", 0, "(Optional) The maximum number of concurrent copies, defaults to GOMAXPROCS")
+	cmd.Flags().StringVar(&digestAlgorithm, "digest-algorithm", "", "(Optional) rewrite images to use this digest algorithm (e.g. sha512); this changes their digests")
 
 	return cmd
 }

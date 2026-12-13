@@ -21,6 +21,8 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/logs"
 	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/redigest"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"golang.org/x/sync/errgroup"
@@ -79,7 +81,11 @@ func Copy(src, dst string, opt ...Option) error {
 	}
 
 	if o.Platform == nil {
-		return pusher.Push(o.ctx, dstRef, desc)
+		t, err := redigestTaggable(desc, o.digestAlgorithm)
+		if err != nil {
+			return err
+		}
+		return pusher.Push(o.ctx, dstRef, t)
 	}
 
 	// If platform is explicitly set, don't copy the whole index, just the appropriate image.
@@ -87,7 +93,39 @@ func Copy(src, dst string, opt ...Option) error {
 	if err != nil {
 		return err
 	}
+	if o.digestAlgorithm != "" {
+		if img, err = redigest.Image(img, o.digestAlgorithm); err != nil {
+			return err
+		}
+	}
 	return pusher.Push(o.ctx, dstRef, img)
+}
+
+// redigestTaggable returns desc unchanged when algorithm is empty, otherwise
+// the image or index it describes with every digest computed using algorithm.
+func redigestTaggable(desc *remote.Descriptor, algorithm string) (remote.Taggable, error) {
+	if algorithm == "" {
+		return desc, nil
+	}
+	if _, err := v1.Hasher(algorithm); err != nil {
+		return nil, err
+	}
+	switch {
+	case desc.MediaType.IsIndex():
+		idx, err := desc.ImageIndex()
+		if err != nil {
+			return nil, err
+		}
+		return redigest.Index(idx, algorithm)
+	case desc.MediaType.IsImage():
+		img, err := desc.Image()
+		if err != nil {
+			return nil, err
+		}
+		return redigest.Image(img, algorithm)
+	default:
+		return nil, fmt.Errorf("cannot change the digest algorithm of media type %q", desc.MediaType)
+	}
 }
 
 // CopyRepository copies every tag from src to dst.
@@ -175,8 +213,13 @@ func CopyRepository(src, dst string, opt ...Option) error {
 					return err
 				}
 
+				t, err := redigestTaggable(desc, o.digestAlgorithm)
+				if err != nil {
+					return fmt.Errorf("%s: %w", srcTag, err)
+				}
+
 				logs.Progress.Printf("Pushing %s", dstTag)
-				return pusher.Push(ctx, dstTag, desc)
+				return pusher.Push(ctx, dstTag, t)
 			})
 		}
 	}

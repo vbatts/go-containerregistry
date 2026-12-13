@@ -38,6 +38,8 @@ type Options struct {
 	jobs      int
 	noclobber bool
 	ctx       context.Context
+
+	digestAlgorithm string
 }
 
 // GetOptions exposes the underlying []remote.Option, []name.Option, and
@@ -174,5 +176,15 @@ func WithJobs(jobs int) Option {
 func WithNoClobber(noclobber bool) Option {
 	return func(o *Options) {
 		o.noclobber = noclobber
+	}
+}
+
+// WithDigestAlgorithm makes Copy and CopyRepository rewrite images and
+// indexes so every digest uses algorithm (e.g. "sha512") before pushing them.
+// Layer contents are unchanged, but the config and manifest digests change.
+// An empty algorithm copies content unchanged.
+func WithDigestAlgorithm(algorithm string) Option {
+	return func(o *Options) {
+		o.digestAlgorithm = algorithm
 	}
 }
