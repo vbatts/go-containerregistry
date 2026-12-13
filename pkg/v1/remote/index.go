@@ -61,6 +61,10 @@ func (r *remoteIndex) MediaType() (types.MediaType, error) {
 }
 
 func (r *remoteIndex) Digest() (v1.Hash, error) {
+	// Use the algorithm the registry (or the parent index) used.
+	if d, err := r.Descriptor(); err == nil && d != nil && d.Digest.Algorithm != "" {
+		return partial.DigestWithAlgorithm(r, d.Digest.Algorithm)
+	}
 	return partial.Digest(r)
 }
 

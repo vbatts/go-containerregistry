@@ -15,6 +15,7 @@
 package partial
 
 import (
+	"bytes"
 	"io"
 
 	"github.com/google/go-containerregistry/internal/and"
@@ -121,12 +122,37 @@ type compressedImageExtender struct {
 var _ v1.Image = (*compressedImageExtender)(nil)
 
 // Digest implements v1.Image
+//
+// When the core has a descriptor (e.g. an image from a registry), the digest
+// uses the descriptor's digest algorithm, otherwise sha256.
 func (i *compressedImageExtender) Digest() (v1.Hash, error) {
+	if alg := descriptorAlgorithm(i); alg != "" {
+		return DigestWithAlgorithm(i, alg)
+	}
 	return Digest(i)
 }
 
 // ConfigName implements v1.Image
+//
+// When the core has a descriptor (e.g. an image from a registry), the config
+// is hashed with the algorithm of the manifest's config digest, so images
+// whose digests do not use sha256 can be read.
 func (i *compressedImageExtender) ConfigName() (v1.Hash, error) {
+	if descriptorAlgorithm(i) == "" {
+		return ConfigName(i)
+	}
+	m, err := i.Manifest()
+	if err != nil {
+		return v1.Hash{}, err
+	}
+	if alg := m.Config.Digest.Algorithm; alg != "" && alg != "sha256" {
+		b, err := i.RawConfigFile()
+		if err != nil {
+			return v1.Hash{}, err
+		}
+		h, _, err := v1.HashOf(alg, bytes.NewReader(b))
+		return h, err
+	}
 	return ConfigName(i)
 }
 

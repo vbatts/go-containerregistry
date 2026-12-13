@@ -233,8 +233,18 @@ func (w *writer) checkExistingBlob(ctx context.Context, h v1.Hash) (bool, error)
 // upload was initiated and the body of that blob should be sent to the returned
 // location.
 func (w *writer) initiateUpload(ctx context.Context, from, mount, origin string) (location string, mounted bool, err error) {
+	return w.initiateUploadAlgorithm(ctx, from, mount, origin, "")
+}
+
+// initiateUploadAlgorithm is initiateUpload for a blob whose digest uses
+// algorithm. Algorithms other than sha256 are sent as the digest-algorithm
+// parameter, so the registry hashes the upload with the same algorithm.
+func (w *writer) initiateUploadAlgorithm(ctx context.Context, from, mount, origin, algorithm string) (location string, mounted bool, err error) {
 	u := w.url(fmt.Sprintf("/v2/%s/blobs/uploads/", w.repo.RepositoryStr()))
 	uv := url.Values{}
+	if algorithm != "" && algorithm != "sha256" {
+		uv.Set("digest-algorithm", algorithm)
+	}
 	if mount != "" && from != "" {
 		// Quay will fail if we specify a "mount" without a "from".
 		uv.Set("mount", mount)
@@ -256,7 +266,7 @@ func (w *writer) initiateUpload(ctx context.Context, from, mount, origin string)
 		if from != "" {
 			// https://github.com/google/go-containerregistry/issues/1679
 			logs.Warn.Printf("retrying without mount: %v", err)
-			return w.initiateUpload(ctx, "", "", "")
+			return w.initiateUploadAlgorithm(ctx, "", "", "", algorithm)
 		}
 		return "", false, err
 	}
@@ -266,7 +276,7 @@ func (w *writer) initiateUpload(ctx context.Context, from, mount, origin string)
 		if from != "" {
 			// https://github.com/google/go-containerregistry/issues/1404
 			logs.Warn.Printf("retrying without mount: %v", err)
-			return w.initiateUpload(ctx, "", "", "")
+			return w.initiateUploadAlgorithm(ctx, "", "", "", algorithm)
 		}
 		return "", false, err
 	}
@@ -384,8 +394,9 @@ func (w *writer) incrProgress(written int64) {
 func (w *writer) uploadOne(ctx context.Context, l v1.Layer) error {
 	tryUpload := func() error {
 		ctx := retry.Never(ctx)
-		var from, mount, origin string
+		var from, mount, origin, algorithm string
 		if h, err := l.Digest(); err == nil {
+			algorithm = h.Algorithm
 			// If we know the digest, this isn't a streaming layer. Do an existence
 			// check so we can skip uploading the layer if possible.
 			existing, err := w.checkExistingBlob(ctx, h)
@@ -420,7 +431,7 @@ func (w *writer) uploadOne(ctx context.Context, l v1.Layer) error {
 			}
 		}
 
-		location, mounted, err := w.initiateUpload(ctx, from, mount, origin)
+		location, mounted, err := w.initiateUploadAlgorithm(ctx, from, mount, origin, algorithm)
 		if err != nil {
 			return err
 		} else if mounted {
@@ -497,6 +508,18 @@ func unpackTaggable(t Taggable) ([]byte, *v1.Descriptor, error) {
 			return nil, nil, err
 		}
 		mt = m
+	}
+
+	// Use the digest the Taggable reports, if any, since it may use an
+	// algorithm other than sha256.
+	if d, ok := t.(interface{ Digest() (v1.Hash, error) }); ok {
+		if h, err := d.Digest(); err == nil {
+			return b, &v1.Descriptor{
+				MediaType: mt,
+				Size:      int64(len(b)),
+				Digest:    h,
+			}, nil
+		}
 	}
 
 	h, sz, err := v1.SHA256(bytes.NewReader(b))
@@ -600,6 +623,33 @@ type fallbackTaggable struct {
 func (f fallbackTaggable) RawManifest() ([]byte, error)        { return json.Marshal(f.im) }
 func (f fallbackTaggable) MediaType() (types.MediaType, error) { return types.OCIImageIndex, nil }
 
+// putManifest PUTs raw to /v2/<repo>/manifests/<identifier>. The caller must
+// close the response body.
+func (w *writer) putManifest(ctx context.Context, identifier string, query url.Values, raw []byte, mt types.MediaType) (*http.Response, error) {
+	u := w.url(fmt.Sprintf("/v2/%s/manifests/%s", w.repo.RepositoryStr(), identifier))
+	u.RawQuery = query.Encode()
+
+	req, err := http.NewRequest(http.MethodPut, u.String(), bytes.NewBuffer(raw))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", string(mt))
+
+	return w.getClient().Do(req.WithContext(ctx))
+}
+
+// hasOCITag reports whether the OCI-Tag response headers list tag.
+func hasOCITag(resp *http.Response, tag string) bool {
+	for _, v := range resp.Header.Values("OCI-Tag") {
+		for _, t := range strings.Split(v, ",") {
+			if strings.TrimSpace(t) == tag {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // commitManifest does a PUT of the image's manifest.
 // Only Push enables recovery because it already checks for an identical manifest before writing.
 func (w *writer) commitManifest(ctx context.Context, t Taggable, ref name.Reference, recoverDeniedUpload bool) error {
@@ -628,16 +678,19 @@ func (w *writer) commitManifest(ctx context.Context, t Taggable, ref name.Refere
 			return err
 		}
 
-		u := w.url(fmt.Sprintf("/v2/%s/manifests/%s", w.repo.RepositoryStr(), ref.Identifier()))
-
-		// Make the request to PUT the serialized manifest
-		req, err := http.NewRequest(http.MethodPut, u.String(), bytes.NewBuffer(raw))
-		if err != nil {
-			return err
+		// A registry picks the digest algorithm of a manifest pushed by tag,
+		// which in practice is sha256. To tag a manifest that uses another
+		// algorithm, push it by digest with the tag as a query parameter.
+		identifier := ref.Identifier()
+		query := url.Values{}
+		tag, byDigest := ref.(name.Tag)
+		byDigest = byDigest && desc.Digest.Algorithm != "" && desc.Digest.Algorithm != "sha256"
+		if byDigest {
+			identifier = desc.Digest.String()
+			query.Set("tag", tag.TagStr())
 		}
-		req.Header.Set("Content-Type", string(desc.MediaType))
 
-		resp, err := w.getClient().Do(req.WithContext(ctx))
+		resp, err := w.putManifest(ctx, identifier, query, raw, desc.MediaType)
 		if err != nil {
 			return err
 		}
@@ -656,10 +709,24 @@ func (w *writer) commitManifest(ctx context.Context, t Taggable, ref name.Refere
 			logs.Debug.Printf("manifest %s already exists after PUT returned %d", ref, resp.StatusCode)
 		}
 
+		// Registries that do not support the tag parameter ignore it, and
+		// do not list it in the OCI-Tag response header: push by tag too.
+		if byDigest && !hasOCITag(resp, tag.TagStr()) {
+			logs.Debug.Printf("registry did not confirm tag %q, pushing %s by tag", tag.TagStr(), desc.Digest)
+			resp, err := w.putManifest(ctx, tag.TagStr(), nil, raw, desc.MediaType)
+			if err != nil {
+				return err
+			}
+			defer resp.Body.Close()
+			if err := transport.CheckError(resp, http.StatusOK, http.StatusCreated, http.StatusAccepted); err != nil {
+				return err
+			}
+		}
+
 		// If the manifest referred to a subject, we may need to update the fallback tag manifest.
 		// TODO: If this fails, we'll retry the whole upload. We should retry just this part.
 		if mf.Subject != nil {
-			h, size, err := v1.SHA256(bytes.NewReader(raw))
+			h, size, err := v1.HashOf(desc.Digest.Algorithm, bytes.NewReader(raw))
 			if err != nil {
 				return err
 			}

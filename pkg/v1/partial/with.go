@@ -303,6 +303,31 @@ type Describable interface {
 	Size() (int64, error)
 }
 
+// DigestWithAlgorithm is Digest, hashing the manifest with algorithm instead
+// of sha256.
+func DigestWithAlgorithm(i WithRawManifest, algorithm string) (v1.Hash, error) {
+	mb, err := i.RawManifest()
+	if err != nil {
+		return v1.Hash{}, err
+	}
+	digest, _, err := v1.HashOf(algorithm, bytes.NewReader(mb))
+	return digest, err
+}
+
+// descriptorAlgorithm returns the digest algorithm of the descriptor that i
+// (unwrapped) reports, or "" when it has none.
+func descriptorAlgorithm(i any) string {
+	wd, ok := unwrap(i).(withDescriptor)
+	if !ok {
+		return ""
+	}
+	d, err := wd.Descriptor()
+	if err != nil || d == nil {
+		return ""
+	}
+	return d.Digest.Algorithm
+}
+
 // Descriptor returns a v1.Descriptor given a Describable. It also encodes
 // some logic for unwrapping things that have been wrapped by
 // CompressedToLayer, UncompressedToLayer, CompressedToImage, or

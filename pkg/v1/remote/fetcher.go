@@ -173,7 +173,10 @@ func (f *fetcher) fetchManifest(ctx context.Context, ref name.Reference, accepta
 		return nil, nil, err
 	}
 
-	// Hash with the algorithm of the reference when pulling by digest.
+	// Hash with the algorithm of the reference when pulling by digest. For a
+	// tag, use the algorithm of the Docker-Content-Digest header, if it is a
+	// supported one, since the registry may not use sha256. The digest is
+	// still computed from the manifest, not taken from the header.
 	dgst, byDigest := ref.(name.Digest)
 	algo := "sha256"
 	if byDigest {
@@ -181,6 +184,8 @@ func (f *fetcher) fetchManifest(ctx context.Context, ref name.Reference, accepta
 		if err != nil {
 			return nil, nil, err
 		}
+		algo = h.Algorithm
+	} else if h, err := v1.NewHash(resp.Header.Get("Docker-Content-Digest")); err == nil {
 		algo = h.Algorithm
 	}
 	hasher, err := v1.Hasher(algo)
