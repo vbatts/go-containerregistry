@@ -17,7 +17,6 @@ package validate
 import (
 	"archive/tar"
 	"compress/gzip"
-	"crypto"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -64,15 +63,15 @@ func Layer(layer v1.Layer, opt ...Option) error {
 	}
 
 	if digest != cl.digest {
-		errs = append(errs, fmt.Sprintf("mismatched digest: Digest()=%s, SHA256(Compressed())=%s", digest, cl.digest))
+		errs = append(errs, fmt.Sprintf("mismatched digest: Digest()=%s, hash(Compressed())=%s", digest, cl.digest))
 	}
 
 	if diffid != cl.diffid {
-		errs = append(errs, fmt.Sprintf("mismatched diffid: DiffID()=%s, SHA256(Gunzip(Compressed()))=%s", diffid, cl.diffid))
+		errs = append(errs, fmt.Sprintf("mismatched diffid: DiffID()=%s, hash(Gunzip(Compressed()))=%s", diffid, cl.diffid))
 	}
 
 	if diffid != cl.uncompressedDiffid {
-		errs = append(errs, fmt.Sprintf("mismatched diffid: DiffID()=%s, SHA256(Uncompressed())=%s", diffid, cl.uncompressedDiffid))
+		errs = append(errs, fmt.Sprintf("mismatched diffid: DiffID()=%s, hash(Uncompressed())=%s", diffid, cl.uncompressedDiffid))
 	}
 
 	if size != cl.size {
@@ -97,14 +96,31 @@ type computedLayer struct {
 	uncompressedSize   int64
 }
 
+// algorithmOf returns the algorithm of the digest f reports, or sha256 if it
+// cannot report one yet (e.g. a stream.Layer that has not been read).
+func algorithmOf(f func() (v1.Hash, error)) string {
+	if h, err := f(); err == nil && h.Algorithm != "" {
+		return h.Algorithm
+	}
+	return "sha256"
+}
+
+// computeLayer hashes the layer's contents with the algorithms of the digest
+// and diff_id the layer reports.
 func computeLayer(layer v1.Layer) (*computedLayer, error) {
+	digestAlgorithm := algorithmOf(layer.Digest)
+	diffIDAlgorithm := algorithmOf(layer.DiffID)
+
 	compressed, err := layer.Compressed()
 	if err != nil {
 		return nil, err
 	}
 
 	// Keep track of compressed digest.
-	digester := crypto.SHA256.New()
+	digester, err := v1.Hasher(digestAlgorithm)
+	if err != nil {
+		return nil, err
+	}
 	// Everything read from compressed is written to digester to compute digest.
 	hashCompressed := io.TeeReader(compressed, digester)
 
@@ -132,7 +148,10 @@ func computeLayer(layer v1.Layer) (*computedLayer, error) {
 	if err != nil {
 		return nil, err
 	}
-	diffider := crypto.SHA256.New()
+	diffider, err := v1.Hasher(diffIDAlgorithm)
+	if err != nil {
+		return nil, err
+	}
 	hashUncompressed := io.TeeReader(uncompressed, diffider)
 
 	// Ensure there aren't duplicate file paths.
@@ -162,12 +181,12 @@ func computeLayer(layer v1.Layer) (*computedLayer, error) {
 	}
 
 	digest := v1.Hash{
-		Algorithm: "sha256",
+		Algorithm: digestAlgorithm,
 		Hex:       hex.EncodeToString(digester.Sum(make([]byte, 0, digester.Size()))),
 	}
 
 	diffid := v1.Hash{
-		Algorithm: "sha256",
+		Algorithm: diffIDAlgorithm,
 		Hex:       hex.EncodeToString(diffider.Sum(make([]byte, 0, diffider.Size()))),
 	}
 
@@ -176,7 +195,7 @@ func computeLayer(layer v1.Layer) (*computedLayer, error) {
 		return nil, err
 	}
 	defer ur.Close()
-	udiffid, usize, err := v1.SHA256(ur)
+	udiffid, usize, err := v1.HashOf(diffIDAlgorithm, ur)
 	if err != nil {
 		return nil, err
 	}

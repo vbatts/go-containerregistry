@@ -142,7 +142,7 @@ func validateIndexManifest(idx v1.ImageIndex) error {
 		return err
 	}
 
-	hash, _, err := v1.SHA256(bytes.NewReader(rm))
+	hash, _, err := v1.HashOf(digest.Algorithm, bytes.NewReader(rm))
 	if err != nil {
 		return err
 	}
@@ -159,7 +159,7 @@ func validateIndexManifest(idx v1.ImageIndex) error {
 
 	errs := []string{}
 	if digest != hash {
-		errs = append(errs, fmt.Sprintf("mismatched manifest digest: Digest()=%s, SHA256(RawManifest())=%s", digest, hash))
+		errs = append(errs, fmt.Sprintf("mismatched manifest digest: Digest()=%s, hash(RawManifest())=%s", digest, hash))
 	}
 
 	if diff := cmp.Diff(pm, m); diff != "" {

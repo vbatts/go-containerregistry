@@ -58,7 +58,7 @@ func validateConfig(img v1.Image) error {
 		return err
 	}
 
-	hash, size, err := v1.SHA256(bytes.NewReader(rc))
+	hash, size, err := v1.HashOf(cn.Algorithm, bytes.NewReader(rc))
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,7 @@ func validateConfig(img v1.Image) error {
 
 	errs := []string{}
 	if cn != hash {
-		errs = append(errs, fmt.Sprintf("mismatched config digest: ConfigName()=%s, SHA256(RawConfigFile())=%s", cn, hash))
+		errs = append(errs, fmt.Sprintf("mismatched config digest: ConfigName()=%s, hash(RawConfigFile())=%s", cn, hash))
 	}
 
 	if want, got := m.Config.Size, size; want != got {
@@ -128,7 +128,7 @@ func validateLayers(img v1.Image, opt ...Option) error {
 			if err != nil {
 				return err
 			}
-			h, sz, err := v1.SHA256(rc)
+			h, sz, err := v1.HashOf(algorithmOf(layer.Digest), rc)
 			rc.Close()
 			if err != nil {
 				return err
@@ -186,11 +186,11 @@ func validateLayers(img v1.Image, opt ...Option) error {
 		}
 
 		if digest != digests[i] {
-			errs = append(errs, fmt.Sprintf("mismatched layer[%d] digest: Digest()=%s, SHA256(Compressed())=%s", i, digest, digests[i]))
+			errs = append(errs, fmt.Sprintf("mismatched layer[%d] digest: Digest()=%s, hash(Compressed())=%s", i, digest, digests[i]))
 		}
 
 		if m.Layers[i].Digest != digests[i] {
-			errs = append(errs, fmt.Sprintf("mismatched layer[%d] digest: Manifest.Layers[%d].Digest=%s, SHA256(Compressed())=%s", i, i, m.Layers[i].Digest, digests[i]))
+			errs = append(errs, fmt.Sprintf("mismatched layer[%d] digest: Manifest.Layers[%d].Digest=%s, hash(Compressed())=%s", i, i, m.Layers[i].Digest, digests[i]))
 		}
 
 		if size != sizes[i] {
@@ -216,11 +216,11 @@ func validateLayers(img v1.Image, opt ...Option) error {
 			}
 
 			if diffid != diffids[i] {
-				errs = append(errs, fmt.Sprintf("mismatched layer[%d] diffid: DiffID()=%s, SHA256(Gunzip(Compressed()))=%s", i, diffid, diffids[i]))
+				errs = append(errs, fmt.Sprintf("mismatched layer[%d] diffid: DiffID()=%s, hash(Gunzip(Compressed()))=%s", i, diffid, diffids[i]))
 			}
 
 			if diffid != udiffids[i] {
-				errs = append(errs, fmt.Sprintf("mismatched layer[%d] diffid: DiffID()=%s, SHA256(Uncompressed())=%s", i, diffid, udiffids[i]))
+				errs = append(errs, fmt.Sprintf("mismatched layer[%d] diffid: DiffID()=%s, hash(Uncompressed())=%s", i, diffid, udiffids[i]))
 			}
 
 			layerDiffIDs = append(layerDiffIDs, diffid)
@@ -238,7 +238,7 @@ func validateLayers(img v1.Image, opt ...Option) error {
 		}
 		for j := 0; j < len(cf.RootFS.DiffIDs) && j < len(layerDiffIDs); j++ {
 			if cf.RootFS.DiffIDs[j] != layerDiffIDs[j] {
-				errs = append(errs, fmt.Sprintf("mismatched layer[%d] diffid: ConfigFile.RootFS.DiffIDs[%d]=%s, SHA256(Gunzip(Compressed()))=%s", j, j, cf.RootFS.DiffIDs[j], layerDiffIDs[j]))
+				errs = append(errs, fmt.Sprintf("mismatched layer[%d] diffid: ConfigFile.RootFS.DiffIDs[%d]=%s, hash(Gunzip(Compressed()))=%s", j, j, cf.RootFS.DiffIDs[j], layerDiffIDs[j]))
 			}
 		}
 	}
@@ -266,7 +266,7 @@ func validateManifest(img v1.Image) error {
 		return err
 	}
 
-	hash, _, err := v1.SHA256(bytes.NewReader(rm))
+	hash, _, err := v1.HashOf(digest.Algorithm, bytes.NewReader(rm))
 	if err != nil {
 		return err
 	}
@@ -283,7 +283,7 @@ func validateManifest(img v1.Image) error {
 
 	errs := []string{}
 	if digest != hash {
-		errs = append(errs, fmt.Sprintf("mismatched manifest digest: Digest()=%s, SHA256(RawManifest())=%s", digest, hash))
+		errs = append(errs, fmt.Sprintf("mismatched manifest digest: Digest()=%s, hash(RawManifest())=%s", digest, hash))
 	}
 
 	if diff := cmp.Diff(pm, m); diff != "" {
